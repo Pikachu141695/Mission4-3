@@ -1,57 +1,167 @@
-# Mission4-3: 컴퓨터가 알아서 자기 상태를 점검하게 만들기
+# Mission 4-3 · 컴퓨터가 알아서 자기 상태를 점검하게 만들기
 
-서버에서 도는 애플리케이션이 살아 있는지, 포트가 열려 있는지, 방화벽과 CPU, 메모리, 디스크에 위험이 없는지를 셸 스크립트 하나가 매분 점검하고 기록합니다. 서비스가 멈췄으면 종료 코드 1로 끝나고, 위험한 징후만 있으면 경고를 남기고 계속 갑니다.
+서버에서 도는 애플리케이션이 밤사이 멈추거나 자원이 모자라도 모르고 지나가지 않게, 셸 스크립트 하나가 매분 상태를 점검하고 기록하도록 만들었습니다. 서비스가 멈췄으면 종료 코드(프로그램이 끝나며 남기는 숫자) 1로 끝나고, 위험한 징후만 있으면 경고를 남기고 계속 갑니다.
 
-| 파일 | 내용 |
-|---|---|
-| [bin/monitor.sh](bin/monitor.sh) | 관제 스크립트. 서버의 `$AGENT_HOME/bin/monitor.sh`와 같은 파일 |
-| [bin/report.sh](bin/report.sh) | 보너스 1. 쌓인 로그의 평균, 최대, 최소, 표본 수 |
-| [bin/archive.sh](bin/archive.sh) | 보너스 2. 7일 지난 로그 압축, 30일 지난 압축 파일 삭제 |
-| [docs/worklog.md](docs/worklog.md) | 수행 내역서. 실행한 명령과 출력 |
+## 한눈에 보기
 
-## 1. 요구사항과 증거
+| 항목 | 내용 |
+| --- | --- |
+| 만든 것 | 관제 스크립트 [`monitor.sh`](bin/monitor.sh), 요약 리포트 [`report.sh`](bin/report.sh), 보존 정책 [`archive.sh`](bin/archive.sh) |
+| 사용 기술 | Bash, cron(예약 실행), `pgrep`, `ss`, `df`, `/proc`, UFW(우분투 방화벽) |
+| 확인한 환경 | Ubuntu 22.04.5 LTS Docker 컨테이너, x86_64, CPU 코어 4개 |
+| 필수 요구사항 | 산출물 2건, 기능 요구 사항, 증거 자료, 제약 사항을 모두 충족 |
+| 보너스 과제 | 2개 중 2개 완료 (요약 리포트, 시간 기준 보존 정책) |
+| 결과 링크 | [수행 내역서](docs/worklog.md), [상태별 결과](#상태마다-달라지는-결과), [보너스 출력](#보너스) |
 
-행 번호는 `bin/monitor.sh`의 것입니다. 출력은 모두 실제 실행 결과입니다.
+## 둘러보는 순서
 
-| 요구사항 | 충족한 곳 | 결정적인 출력 |
-|---|---|---|
-| 1. 소유자, 그룹, 권한 | [worklog 1](docs/worklog.md#1-스크립트-배치와-권한) | `agent-dev:agent-core 750 /home/agent-admin/agent-app/bin/monitor.sh` |
-| 1. agent-admin으로 실행 | [worklog 1](docs/worklog.md#1-스크립트-배치와-권한) | agent-admin은 종료 코드 `0`, agent-test는 `Permission denied`와 `1` |
-| 2. 프로세스 점검 | `check_process` 52~58행, [worklog 3](docs/worklog.md#3-애플리케이션-종료-상태) | `[ERROR] health check failed: process 'agent-app-linux-x86' is not running`, 종료 코드 `1` |
-| 2. 포트 점검 | `check_port` 60~65행, [worklog 4](docs/worklog.md#4-포트만-닫힌-상태) | `[ERROR] health check failed: port 15034/tcp is not listening`, 종료 코드 `1` |
-| 2. 명령과 선택 이유 | [프로세스 확인 명령](#프로세스-확인-명령-pgrep--f), [포트 확인 명령](#포트-확인-명령-ss) | 이름만으로는 0건, `pgrep -f`는 2건 |
-| 3. 방화벽 경고, 중단 없음 | `check_firewall` 67~78행, 154~159행, [worklog 5](docs/worklog.md#5-방화벽-비활성-상태) | `[WARNING] firewall inactive`, 종료 코드 `0` |
-| 3. 확인 방법과 이유 | [방화벽 확인 방법](#방화벽-확인-방법-sudo--n-ufw-status) | `Status: active` |
-| 4. CPU, 메모리, 디스크 수집 | `collect_usage` 86~104행, [worklog 2](docs/worklog.md#2-정상-상태) | `CPU Usage  : 5.8%`, `MEM Usage  : 8.6%`, `DISK Used  : 28%` |
-| 4. CPU 임계 경고 | 171~173행, [worklog 6](docs/worklog.md#6-cpu-부하-상태) | `[WARNING] CPU threshold exceeded (99.8% > 20%)` |
-| 4. 메모리, 디스크 임계 경고 | 175~181행, [worklog 7](docs/worklog.md#7-메모리와-디스크-임계값) | `[WARNING] MEM threshold exceeded (18.4% > 10%)`, `[WARNING] DISK threshold exceeded (86% > 80%)` |
-| 4. 임계값 셋의 뜻 | [임계값 세 개가 뜻하는 것](#임계값-세-개가-뜻하는-것) | 20%는 코어 0.8개, 10%는 1.6GB, 80%는 남은 공간 1/5 |
-| 5. 지정 포맷 누적 | 188~189행, [worklog 8](docs/worklog.md#8-로그-포맷과-누적) | `[2026-12-23 19:16:22] PID:2434 CPU:5.8% MEM:8.6% DISK_USED:28%` |
-| 5. 종료 코드 1은 기록하지 않음 | 142행, 149행, [worklog 3](docs/worklog.md#3-애플리케이션-종료-상태) | 실패 앞뒤 모두 `23 /var/log/agent-app/monitor.log` |
-| 6. cron 매분 실행 | [worklog 9](docs/worklog.md#9-cron-등록과-자동-실행) | syslog의 `(agent-admin) CMD (/home/agent-admin/agent-app/bin/monitor.sh`, 90초 뒤 1줄에서 3줄 |
-| 6. 경로와 환경 변수를 안에서 정함 | 15~37행, [worklog 10](docs/worklog.md#10-cron-환경의-차이) | 환경 변수를 비운 `env -i` 실행도 종료 코드 `0` |
-| 7. 10MB, 최대 10개 | `rotate_log` 111~123행, [worklog 11](docs/worklog.md#11-로그-용량-관리) | 한도까지 12번 채워도 `monitor.log` 포함 `10`개, 하나에 `10485720`바이트 |
-| 7. 방식과 이유 | [로그 용량 관리 방식](#로그-용량-관리-방식-스크립트-안의-rotate_log) | logrotate는 하루 한 번 검사, `rotate_log`는 매 실행 검사 |
-| 8. 수행 내역서 | [docs/worklog.md](docs/worklog.md) | 요구된 증거의 위치 표 포함 |
-| 보너스 1. 요약 리포트 | [bin/report.sh](bin/report.sh), [worklog 14](docs/worklog.md#14-보너스-1-요약-리포트) | `CPU       12.2     30.3      2.5       16   2026-12-23 19:24:01` |
-| 보너스 2. 시간 기준 보존 | [bin/archive.sh](bin/archive.sh), [worklog 15](docs/worklog.md#15-보너스-2-보존-정책) | `[INFO] done: archived=2 deleted=1 failed=0` |
+위에서부터 차례로 보면 점검 흐름에서 로그 관리까지 이어집니다. 점검 대상 프로그램은 저장소에 없어서, 정상 상태와 부하 시험은 실습 서버에서 남긴 출력이 증거입니다.
 
-## 2. 실습 환경
+| # | 볼 것 | 핵심 |
+| --- | --- | --- |
+| 1 | [점검 흐름](#목표-1-상태를-수집하고-로그로-남기는-흐름) | cron이 매분 스크립트를 부릅니다. 프로세스, 포트, 방화벽, 사용률을 보고 로그 한 줄을 남깁니다. |
+| 2 | [상태별 결과](#상태마다-달라지는-결과) | 앱이 꺼지면 종료 코드 1로 끝나고, 방화벽이 꺼지거나 CPU가 높으면 경고만 남기고 0으로 끝납니다. |
+| 3 | [자동 실행 확인](#목표-3-스케줄-실행으로-주기화하는-방법과-확인-방법) | cron 실행 기록과 시각이 같은 로그 줄은 cron이 쓴 것이고, 기록에 없는 줄은 손으로 돌린 시험입니다. |
+| 4 | [명령 선택](#명령과-방식을-고른-이유) | 이름으로만 찾으면 이 프로그램은 0건입니다. 포트에 직접 접속해 보는 시험은 프로그램의 접속 대기 자리를 채워 버렸습니다. |
+| 5 | [용량 관리](#로그-용량-관리-방식-스크립트-안의-rotate_log) | 한 줄을 쓰기 전에 크기를 보고, 10MB를 넘기 전에 번호 파일로 넘겨 10개만 남깁니다. |
+| 6 | [권한](#목표-5-소유자와-실행-계정이-다를-때의-권한-조건) | 고치는 계정과 돌리는 계정을 나눠, 돌리는 계정은 스크립트 파일을 못 고칩니다. 다만 폴더 이름을 바꿀 수 있는 틈은 남습니다. |
+| 7 | [보너스](#보너스) | 쌓인 로그를 평균, 최대, 최소로 요약하고, 오래된 로그는 압축해 옮긴 뒤 지웁니다. |
 
-- **실습 서버**: Docker 컨테이너 1대. 이미지 `ubuntu:22.04`(22.04.5 LTS)에 필요한 도구를 더했고 `--init --cap-add NET_ADMIN`으로 띄웠습니다. x86_64, CPU 코어 4개, 메모리 약 16GB, 시간대 KST입니다.
+### 짧은 시연
+
+Docker가 있는 컴퓨터에서 저장소 폴더를 터미널로 열고 한 줄씩 입력합니다. 점검 대상 프로그램 없이 되는 부분만 보여 줍니다.
+
+```bash
+docker run --rm -it -v "${PWD}:/repo:ro" ubuntu:22.04 bash
+mkdir -p /var/log/agent-app; bash /repo/bin/monitor.sh; echo "exit $?"
+cat /var/log/agent-app/monitor-warn.log
+grep '^\[2026-12-23 .*\] PID:' /repo/docs/worklog.md | sort -u > /var/log/agent-app/monitor.log
+bash /repo/bin/report.sh "2026-12-23 19:20" "2026-12-23 19:38:01"
+exit
+```
+
+- 첫째 줄: 저장소를 읽기 전용으로 붙인 새 Ubuntu 컨테이너를 엽니다. `--rm`이라 `exit`로 나오면 지워집니다.
+- 둘째 줄: `[ERROR] health check failed: process 'agent-app-linux-x86' is not running`과 `exit 1`이 나옵니다. 점검 대상이 없어 첫 점검에서 실패로 끝납니다.
+- 셋째 줄: 같은 `[ERROR]` 문구가 시각(컨테이너의 UTC)과 함께 경고 파일에 남아 있습니다.
+- 넷째, 다섯째 줄: 수행 내역서의 로그 줄로 연습용 로그를 만들고 리포트를 돌립니다. `CPU       12.2     30.3      2.5` 줄이 있는 표가 나오고, [보너스 1](#보너스-1-요약-리포트)의 기록과 같은 값입니다.
+
+2026-12-24(한국 시각)에 저장소를 새로 복제해 확인했습니다(Docker 29.10.1, `ubuntu:22.04`의 Ubuntu 22.04.5 LTS, bash 5.1.16). ARM 컴퓨터에서는 프로그램 이름이 `agent-app-linux-arm64`로 나옵니다. Windows의 Git은 줄바꿈을 바꿔 받아 스크립트가 문법 오류를 낼 수 있으므로 `git clone -c core.autocrlf=false`로 받습니다.
+
+## 요구사항 달성표
+
+과제에 적힌 요구사항을 순서대로 옮기고, 실제 출력과 확인할 곳을 붙였습니다. 출력은 모두 실제 실행 결과입니다. O는 충족, △는 일부 충족, X는 하지 않은 것입니다.
+
+### 최종 결과물과 증거 자료
+
+증거 자료 가운데 기능과 겹치는 항목은 아래 기능 요구 사항 표의 같은 줄에서 확인합니다.
+
+| 요구사항 | 달성 | 실제 결과 | 확인할 곳 |
+| --- | --- | --- | --- |
+| 산출물 1: 점검, 자원 수집, 임계 경고, 로그 누적, 용량 관리를 한 파일에 담은 셸 스크립트 | O | `bin/monitor.sh` 하나. 서버에 배치한 파일과 해시가 같음 | [코드](bin/monitor.sh), [기록](docs/worklog.md#18-원상-복구-확인) |
+| 산출물 2: 수행 내역서 (확인 명령어와 결과, cron 등록, 로그 누적) | O | 0번부터 18번까지 항목별 명령과 출력 | [증거 위치](docs/worklog.md#미션이-요구한-증거의-위치) |
+| 정상, 앱 종료, 방화벽 비활성, CPU 부하에서 종료 코드와 콘솔이 달라진 결과 | O | 종료 코드는 차례로 0, 1, 0, 0이고 콘솔 줄이 다름 | [표와 출력](#상태마다-달라지는-결과) |
+| GitHub 저장소, Markdown 문서, 출력은 텍스트, 키와 비밀번호 없음 | O | 출력은 코드 블록의 원문이고, 키 파일과 비밀번호는 없음 | [내역서](docs/worklog.md), [코드](bin/monitor.sh) |
+
+### 기능 요구 사항
+
+| 요구사항 | 달성 | 실제 결과 | 확인할 곳 |
+| --- | --- | --- | --- |
+| `monitor.sh`를 `$AGENT_HOME/bin`에, agent-dev:agent-core 750 (권한 확인 출력) | O | `agent-dev:agent-core 750 /home/agent-admin/agent-app/bin/monitor.sh` | [기록](docs/worklog.md#1-스크립트-배치와-권한) |
+| 수동 실행과 cron 자동 실행은 모두 agent-admin 계정 | O | 수동은 `sudo -u agent-admin`, cron 기록은 `(agent-admin) CMD` | [수동](docs/worklog.md#1-스크립트-배치와-권한), [cron](docs/worklog.md#9-cron-등록과-자동-실행) |
+| `check_process`: 앱 프로세스(x86 또는 arm64)가 하나 이상이면 정상 (`pgrep -f`) | O | `Checking process 'agent-app-linux-x86' ... [OK] (PID: 2434)` | [코드](bin/monitor.sh#L52-L58), [설명](#프로세스-확인-명령-pgrep--f) |
+| `check_port`: 15034/tcp 리슨 상태 | O | `Checking port 15034 ... [OK]`, 닫히면 `port 15034/tcp is not listening` | [코드](bin/monitor.sh#L60-L65), [기록](#프로세스와-포트를-둘-다-보는-이유) |
+| 프로세스가 없거나 리슨이 아니면 경고 로그 후 종료 코드 1, 앱을 종료해 재현 | O | `process 'agent-app-linux-x86' is not running`, 종료 코드 1 | [기록](#애플리케이션-종료), [코드](bin/monitor.sh#L139-L150) |
+| 프로세스와 포트 확인 명령어, 선택한 이유 | O | 이름만 적은 `pgrep`은 0건, 접속 시험 `nc`는 셋째부터 실패 | [설명](#명령과-방식을-고른-이유), [기록](docs/worklog.md#12-점검-명령을-고른-이유) |
+| `check_firewall`: 비활성이면 `[WARNING]` firewall 경고를 남기고 중단하지 않음 | O | `[WARNING] firewall inactive` 뒤에도 로그를 남기고 종료 코드 0 | [기록](#방화벽-비활성), [코드](bin/monitor.sh#L154-L159) |
+| 일반 계정이 쓸 수 있는 확인 방법과 이유, 끄고 확인한 뒤 다시 켜기 | O | `sudo -n /usr/sbin/ufw status`, 시험 뒤 `Status: active` | [설명](#방화벽-확인-방법-sudo--n-ufw-status), [기록](docs/worklog.md#5-방화벽-비활성-상태) |
+| `collect_usage`: 시스템 전체 CPU, 메모리, 루트 파티션 디스크 사용률 | O | `CPU Usage  : 5.8%`, `MEM Usage  : 8.6%`, `DISK Used  : 28%` | [코드](bin/monitor.sh#L86-L104), [설명](#세-사용률의-계산) |
+| CPU 20%, 메모리 10%, 디스크 80% 초과 시 콘솔과 경고 파일에 경고 | O | `MEM threshold exceeded (18.4% > 10%)`, `DISK threshold exceeded (86% > 80%)` | [코드](bin/monitor.sh#L170-L181), [기록](docs/worklog.md#7-메모리와-디스크-임계값) |
+| CPU 부하를 만들어 임계값 초과 경고를 재현하고 콘솔 줄 남기기 | O | `[WARNING] CPU threshold exceeded (99.8% > 20%)` | [기록](#cpu-부하) |
+| 세 임계값이 각각 무엇을 뜻하는지 설명 | O | 코어 4개 중 0.8개, 16GB 중 1.6GB, 남은 공간 5분의 1 | [설명](#임계값-세-개가-뜻하는-것) |
+| `monitor.log`에 지정 형식(시각, PID, CPU, MEM, DISK_USED)으로 누적 | O | `[2026-12-23 19:16:22] PID:2434 CPU:5.8% MEM:8.6% DISK_USED:28%` | [기록](docs/worklog.md#8-로그-포맷과-누적), [코드](bin/monitor.sh#L187-L193) |
+| 일반 로그에는 형식 줄만, 모든 경고는 `monitor-warn.log`, 실패 실행은 기록 없음 | O | 형식이 다른 줄 0개, 실패 앞뒤 모두 `23 /var/log/agent-app/monitor.log` | [기록](docs/worklog.md#8-로그-포맷과-누적), [실패](docs/worklog.md#3-애플리케이션-종료-상태) |
+| agent-admin의 cron에 매분 실행 등록 | O | `* * * * * /home/agent-admin/agent-app/bin/monitor.sh` | [기록](docs/worklog.md#9-cron-등록과-자동-실행) |
+| 1~2분 안에 로그 증가와 cron 실행 기록 확인, 수동 실행과 구분 | O | 90초 뒤 1줄에서 3줄, syslog에 없는 줄이 수동 실행 | [설명](#목표-3-스케줄-실행으로-주기화하는-방법과-확인-방법), [기록](docs/worklog.md#9-cron-등록과-자동-실행) |
+| cron에서도 돌도록 스크립트 안에서 경로와 환경 변수 설정 | O | 환경 변수를 비운 `env -i` 실행도 종료 코드 0 | [코드](bin/monitor.sh#L10-L37), [기록](docs/worklog.md#10-cron-환경의-차이) |
+| 파일 10MB 제한, `monitor.log` 포함 최대 10개 (설정과 동작 방식) | O | 한도까지 12번 채워도 10개, 파일 하나는 `10485720`바이트 이하 | [코드](bin/monitor.sh#L111-L123), [기록](docs/worklog.md#11-로그-용량-관리) |
+| 용량 관리 방식과 선택한 이유 | O | 쓰기 직전에 검사. logrotate는 기본 하루 한 번 검사 | [설명](#로그-용량-관리-방식-스크립트-안의-rotate_log) |
+
+### 제약 사항
+
+| 요구사항 | 달성 | 실제 결과 | 확인할 곳 |
+| --- | --- | --- | --- |
+| 관제 스크립트는 Bash로 작성 | O | 첫 줄이 `#!/bin/bash` | [코드](bin/monitor.sh#L1) |
+| 제공 애플리케이션의 코드는 수정하지 않음 | O | 받은 실행 파일과 서버에서 도는 파일의 해시가 같음 | [기록](docs/worklog.md#18-원상-복구-확인) |
+| cron 자동 실행은 수동 결과가 아닌 실제 실행 기록과 로그로 확인 | O | cron 실행 35번이 로그 29줄, `[ERROR]` 5줄, 시작 실패 1번과 일치 | [기록](docs/worklog.md#8-로그-포맷과-누적) |
+| 결과와 오류는 실제 실행에서 얻고, 판단 기준과 선택 이유를 설명으로 작성 | O | 출력 블록은 터미널에 찍힌 원문 | [내역서](docs/worklog.md), [판단 기준](#목표-2-실패로-끝낼-항목과-경고만-남길-항목을-나누는-기준) |
+| 점검을 위해 바꾼 서버 상태는 원래대로 복구 | O | 방화벽 `Status: active`, 부하를 멈춘 뒤 `CPU Usage  : 3.7%` | [기록](docs/worklog.md#18-원상-복구-확인) |
+
+### 보너스 과제
+
+| 요구사항 | 달성 | 실제 결과 | 확인할 곳 |
+| --- | --- | --- | --- |
+| 관제 로그의 CPU, 메모리, 디스크 평균, 최대, 최소, 표본 수를 한 화면에 출력 | O | `CPU       12.2     30.3      2.5       16   2026-12-23 19:24:01` | [코드](bin/report.sh#L34-L57), [설명](#보너스-1-요약-리포트) |
+| 시작 시각과 종료 시각을 받아 그 구간만 분석 (선택) | O | `Period  : 2026-12-23 19:04:01 ~ 2026-12-23 19:05:01` | [코드](bin/report.sh#L15-L22), [기록](docs/worklog.md#14-보너스-1-요약-리포트) |
+| 7일 지난 로그는 압축해 `archive/`로 옮기고 30일 지난 압축 파일은 삭제 | O | `[INFO] done: archived=2 deleted=1 failed=0` (파일의 마지막 기록 시각 기준) | [설명](#보너스-2-시간-기준-보존-정책), [코드](bin/archive.sh#L37-L82) |
+| 디렉토리 없음, 권한 부족, 대상 0개의 예외 처리 | O | `[ERROR] log directory not found: /var/log/agent-app`, `archived=0` | [설명](#보너스-2-시간-기준-보존-정책), [코드](bin/archive.sh#L24-L35) |
+
+## 과제 목표별 설명
+
+| 과제 목표 | 한 문장 답 | 자세히 |
+| --- | --- | --- |
+| 셸 스크립트로 프로세스, 포트, 리소스 상태를 수집하고 로그로 남기는 흐름을 설명할 수 있다 | cron이 부른 스크립트가 프로세스, 포트, 방화벽, 사용률을 차례로 보고 값 네 개를 로그 한 줄로 덧붙입니다. | [목표 1](#목표-1-상태를-수집하고-로그로-남기는-흐름) |
+| 실패로 종료할 항목과 경고만 남길 항목을 나누는 기준을 설명할 수 있다 | 지금 서비스를 못 쓰거나 점검 자체가 안 되면 종료 코드 1로 끝내고, 돌고 있지만 위험한 것은 경고만 남깁니다. | [목표 2](#목표-2-실패로-끝낼-항목과-경고만-남길-항목을-나누는-기준) |
+| 스케줄 실행으로 관제를 주기화하는 방법과 확인 방법을 설명할 수 있다 | agent-admin의 crontab(예약 목록)에 매분 줄을 넣고, 등록 목록, cron 실행 기록, 늘어난 로그를 함께 확인합니다. | [목표 3](#목표-3-스케줄-실행으로-주기화하는-방법과-확인-방법) |
+| 로그 보존 정책이 왜 필요한지 설명할 수 있다 | 로그는 저절로 줄지 않아 디스크를 채우면 서비스까지 막히고, 너무 빨리 지우면 원인을 못 찾기 때문입니다. | [목표 4](#목표-4-로그-보존-정책이-필요한-이유) |
+| 스크립트의 소유자와 실행 계정이 다를 때 필요한 권한 조건을 설명할 수 있다 | 실행 계정이 파일을 읽고 실행할 수 있고, 가는 길 폴더를 지나가고(x), 결과 파일에 쓸(w) 수 있어야 합니다. | [목표 5](#목표-5-소유자와-실행-계정이-다를-때의-권한-조건) |
+
+## 자주 묻는 질문
+
+### CPU, 메모리, 디스크 값은 어떤 명령으로 어떻게 구하나요?
+
+CPU는 `/proc/stat`의 누적 시간을 1초 간격으로 두 번 읽어, 늘어난 시간 가운데 일한 비율을 냅니다. 메모리는 `/proc/meminfo`의 전체에서 `MemAvailable`(바로 내줄 수 있는 양)을 뺀 비율이고, 디스크는 `df -P /`의 루트 파티션 사용률입니다. 컨테이너에서는 CPU와 메모리가 호스트 전체의 값입니다. ([계산](#세-사용률의-계산))
+
+### 임계값은 왜 20%, 10%, 80%인가요?
+
+요구사항이 정한 값입니다. CPU 20%와 메모리 10%는 낮은 편이라 시험 부하 없이도 넘은 적이 있습니다. 실제 서비스라면 평소 값을 재서 다시 정해야 합니다. 디스크는 누가 지우기 전에는 줄지 않아 가득 차기 전인 80%에서 알립니다. ([뜻](#임계값-세-개가-뜻하는-것))
+
+### cron에서는 왜 절대 경로를 쓰고 환경 변수를 따로 정하나요?
+
+cron은 로그인 셸이 아니어서 `AGENT_HOME` 같은 환경 변수가 없고, `PATH`도 서버마다 다를 수 있습니다. crontab에 경로 없이 `monitor.sh`만 적으니 `monitor.sh: not found`로 실패했습니다. 그래서 crontab에는 전체 경로를 적고, `PATH`와 `AGENT_HOME`은 스크립트 안에서 정합니다. ([비교](#목표-3-스케줄-실행으로-주기화하는-방법과-확인-방법))
+
+### 포트에 직접 접속해 보면 더 확실하지 않나요?
+
+이 프로그램은 접속 대기 자리가 하나뿐이고 들어온 연결을 꺼내 가지 않아, `nc`(직접 접속하는 명령) 시험이 셋째부터 실패했습니다. 그래서 커널의 목록만 읽는 `ss`를 씁니다. 대신 리슨 중에 멈춰 선 프로그램은 정상으로 나오므로, 응답까지 확인하려면 상태 확인용 요청이 필요합니다. ([시험](#포트-확인-명령-ss))
+
+### 로그가 계속 커지면 어떻게 되나요? 왜 크기 기준 10개인가요?
+
+한 줄을 더하면 10MB를 넘을 때 `monitor.log`를 `.1`로 넘기고 번호를 하나씩 밀며, 가장 오래된 `.9`는 사라집니다. 10MB와 10개는 요구사항이 정한 값이고, 크기 기준이라 갑자기 불어나도 `monitor.log`와 번호 파일의 합계는 100MB를 넘지 않고, 경고 파일에도 같은 규칙을 씁니다. 오래된 기록을 치우는 일은 시간 기준인 `archive.sh`가 맡습니다. ([설명](#로그-용량-관리-방식-스크립트-안의-rotate_log))
+
+### 두 실행이 겹치면 어떻게 되나요?
+
+지금은 겹침을 막는 잠금이 없습니다. 로그는 `>>`로 파일 끝에 덧붙여 서로의 줄을 덮어쓰지 않지만, 10MB 경계에서 둘이 동시에 번호를 밀면 오래된 파일 하나를 더 일찍 잃을 수 있습니다. 막으려면 `flock`(파일에 잠금을 걸어 한 번에 하나만 실행하는 명령)을 씁니다. ([고칠 곳](#이렇게-바뀌면-어디를-고치나))
+
+### 실제 관제 서비스와는 무엇이 다른가요?
+
+이 스크립트는 한 서버 안에서 1분에 한 번 보고 파일에 적을 뿐이라, 알림을 보내지 않고 cron이 멈춰도 아무 말이 없습니다. 컨테이너를 다시 켠 뒤 65초 동안 로그가 늘지 않았는데 오류도 없었습니다. 보통의 관제 서비스는 서버 밖에서 값을 모아 알림을 보내고, 새 기록이 끊긴 것도 이상으로 봅니다. ([한계](#한계와-설계가-바뀔-때))
+
+## 실습 환경
+
+- **실습 서버**: Docker 컨테이너 1대. 이미지 `ubuntu:22.04`(22.04.5 LTS)에 필요한 도구를 더했고 `--init --cap-add NET_ADMIN`으로 띄웠습니다. x86_64, CPU 코어 4개, 메모리 약 16GB, 시간대 KST입니다. 이 서버의 기록은 모두 2026-12-23 저녁의 것입니다.
+- **준비**: 미션이 준 `setup.sh`(`sudo bash setup.sh`)로 그룹, 계정, 방화벽(20022, 15034 허용), cron, 애플리케이션을 준비했습니다([worklog 0](docs/worklog.md#0-실습-서버-준비)).
 - **계정**: sudo를 쓸 수 있는 일반 계정 `labadmin`. `setup.sh`가 만든 `agent-admin`(실행), `agent-dev`(스크립트 소유), `agent-test`(핵심 그룹이 아닌 계정).
 - **CPU와 메모리 값은 호스트 전체의 값입니다.** 컨테이너의 `/proc/stat`과 `/proc/meminfo`는 컨테이너를 올린 컴퓨터 전체를 보여 줍니다. 같은 호스트의 다른 작업이 섞여 값이 튀는 분이 있습니다.
 - **제공 프로그램은 일부러 부하를 냅니다.** 메모리를 256MB까지, CPU를 10단계로 올렸다 내리기를 반복합니다(프로그램 로그의 `Cycle: 0 -> 256MB/Lv10 -> 0`). 그래서 아무 일이 없어도 CPU가 20%를 넘는 분이 있습니다.
 - `systemd`가 없어 cron 실행 기록은 `journalctl`이 아니라 `/var/log/syslog`(rsyslog)로 봅니다. IPv6가 없어 `ss`와 `ufw`에 `(v6)` 줄이 나오지 않습니다.
 - 제공 프로그램과 `setup.sh`는 미션의 제공 자료라 저장소에 넣지 않았습니다.
 
-## 3. 실행 방법
+## 실행 방법
 
 ```bash
 # 1) 서버 준비. 미션이 준 setup.sh와 실행 파일이 있는 폴더에서 실행합니다.
 sudo bash setup.sh
 
-# 2) 배치. 새 셸을 열면 AGENT_HOME 값이 읽힙니다.
+# 2) 배치. 저장소 폴더에서 실행합니다. 새 셸을 열면 AGENT_HOME 값이 읽힙니다.
 sudo install -d -o agent-dev -g agent-core -m 751 "$AGENT_HOME/bin"
 sudo install -o agent-dev -g agent-core -m 750 bin/monitor.sh "$AGENT_HOME/bin/monitor.sh"
 
@@ -77,17 +187,17 @@ sudo -u agent-admin "$AGENT_HOME/bin/report.sh" "2026-12-23 19:00" "2026-12-23 2
 sudo -u agent-admin "$AGENT_HOME/bin/archive.sh"                                       # 오래된 로그 정리
 ```
 
-## 4. 상태마다 달라지는 결과
+## 상태마다 달라지는 결과
 
 | 상태 | 만든 방법 | 달라진 콘솔 줄 | 종료 코드 | monitor.log | monitor-warn.log |
 |---|---|---|---|---|---|
 | 정상 | 그대로 | 모두 `[OK]` | 0 | 한 줄 추가 | 그대로 |
 | 애플리케이션 종료 | `pkill` | `Checking process ... [FAIL]` | 1 | 그대로 | `[ERROR]` 한 줄 |
-| 포트만 닫힘 | 포트를 열기 전에 멈춰 세움 | `Checking port 15034 ... [FAIL]` | 1 | 그대로 | `[ERROR]` 한 줄 |
+| [포트만 닫힘](#프로세스와-포트를-둘-다-보는-이유) | 포트를 열기 전에 멈춰 세움 | `Checking port 15034 ... [FAIL]` | 1 | 그대로 | `[ERROR]` 한 줄 |
 | 방화벽 꺼짐 | `ufw disable` | `Checking firewall ... [WARN]` | 0 | 한 줄 추가 | `[WARNING]` 한 줄 |
 | CPU 부하 | `yes` 4개 | `CPU threshold exceeded` | 0 | 한 줄 추가 | `[WARNING]` 한 줄 |
 
-정상 상태입니다.
+### 정상
 
 ```text
 labadmin@agent-server:~$ date '+%F %T'; sudo -u agent-admin "$AGENT_HOME/bin/monitor.sh"
@@ -107,6 +217,8 @@ labadmin@agent-server:~$ echo $?
 0
 ```
 
+### 애플리케이션 종료
+
 애플리케이션을 종료한 상태입니다. 첫 점검에서 바로 끝나므로 뒤의 항목이 없습니다.
 
 ```text
@@ -119,6 +231,8 @@ Checking process 'agent-app-linux-x86' ... [FAIL]
 labadmin@agent-server:~$ echo $?
 1
 ```
+
+### 방화벽 비활성
 
 방화벽을 끈 상태입니다. 경고가 남아도 끝까지 가서 로그를 남깁니다.
 
@@ -138,6 +252,8 @@ DISK Used  : 28%
 labadmin@agent-server:~$ echo $?
 0
 ```
+
+### CPU 부하
 
 코어 4개를 모두 쓰는 부하를 준 상태입니다.
 
@@ -159,9 +275,9 @@ labadmin@agent-server:~$ sudo grep CPU /var/log/agent-app/monitor-warn.log | tai
 [2026-12-23 19:09:23] [WARNING] CPU threshold exceeded (99.8% > 20%)
 ```
 
-시험이 끝날 때마다 원래 상태로 되돌렸습니다([worklog 18](docs/worklog.md#18-원상-복구-확인)).
+## 스크립트 읽기
 
-## 5. 스크립트 읽기
+아래에서 '행'은 `bin/monitor.sh`의 줄 번호입니다.
 
 | 행 | 하는 일 | 이렇게 쓴 이유 |
 |---|---|---|
@@ -191,7 +307,7 @@ labadmin@agent-server:~$ sudo grep CPU /var/log/agent-app/monitor-warn.log | tai
 
 미션은 점검부터 용량 관리까지를 `monitor.sh` 한 파일에 담으라고 정했으므로 더 쪼개지 않았습니다. 보너스 두 개만 별도 파일입니다. 대신 번호를 미는 규칙이 `monitor.sh`와 `archive.sh` 두 곳에 있어, 파일 수(`LOG_KEEP`)를 바꾸면 둘 다 고쳐야 합니다.
 
-## 6. 과제 목표 설명
+## 과제 목표 자세히
 
 ### 목표 1. 상태를 수집하고 로그로 남기는 흐름
 
@@ -208,11 +324,7 @@ labadmin@agent-server:~$ sudo grep CPU /var/log/agent-app/monitor-warn.log | tai
   6. printf >>        monitor.log에 한 줄 추가       -> exit 0
 ```
 
-값은 변수로 흐릅니다. 1번이 `PID`를, 4번이 `CPU`, `MEM`, `DISK`를 채우고 6번이 네 값을 정해진 형식에 끼워 넣습니다. 그래서 [4장](#4-상태마다-달라지는-결과)의 정상 실행에서 콘솔에 나온 5.8%, 8.6%, 28%가 같은 시각의 로그 줄에 그대로 있습니다.
-
-```text
-[2026-12-23 19:16:22] PID:2434 CPU:5.8% MEM:8.6% DISK_USED:28%
-```
+값은 변수로 흐릅니다. 1번이 `PID`를, 4번이 `CPU`, `MEM`, `DISK`를 채우고 6번이 네 값을 정해진 형식에 끼워 넣습니다. 그래서 [정상 실행](#정상)에서 콘솔에 나온 5.8%, 8.6%, 28%가 로그에는 `[2026-12-23 19:16:22] PID:2434 CPU:5.8% MEM:8.6% DISK_USED:28%` 한 줄로 남았습니다.
 
 로그가 둘인 이유는 읽는 목적이 다르기 때문입니다. `monitor.log`는 모든 줄의 모양이 같아 계산에 쓰고(보너스 1), `monitor-warn.log`는 이상이 있던 순간만 모아 사람이 읽습니다.
 
@@ -229,7 +341,7 @@ labadmin@agent-server:~$ sudo grep CPU /var/log/agent-app/monitor-warn.log | tai
 - **실패에서 바로 끝내는 이유**: 점검의 답이 이미 나왔고, 프로세스가 없으면 로그 형식의 `PID:` 자리를 채울 값도 없습니다.
 - **경고에서 끝내지 않는 이유**: 위험한 순간의 숫자가 나중에 원인을 찾을 자료입니다. 경고에서 끝냈다면 CPU가 99.8%였던 `[2026-12-23 19:09:23]` 줄이 로그에 없었을 것입니다.
 
-종료 코드는 다른 프로그램이 읽는 결과입니다. `monitor.sh || 알림명령`처럼 1일 때만 다음 일을 시킬 수 있습니다. cron은 종료 코드를 따로 알려 주지 않으므로 실패도 파일에 `[ERROR]`로 남깁니다. 경고는 `[WARNING]`이라 `grep ERROR`만으로 멈춘 시각을 골라낼 수 있습니다.
+종료 코드는 다른 프로그램이 읽는 결과입니다. `monitor.sh || 알림명령`처럼 0이 아닐 때만 다음 일을 시킬 수 있습니다. cron은 종료 코드를 따로 알려 주지 않으므로 실패도 파일에 `[ERROR]`로 남깁니다. 경고는 `[WARNING]`이라 `grep ERROR`만으로 멈춘 시각을 골라낼 수 있습니다.
 
 대안으로 Nagios 같은 관제 도구는 0 정상, 1 경고, 2 위험으로 더 나눕니다. 이 미션은 0과 1만 쓰므로 "경고가 있었는지"는 종료 코드로 알 수 없고 경고 파일을 봐야 합니다.
 
@@ -246,9 +358,6 @@ labadmin@agent-server:~$ sudo grep CPU /var/log/agent-app/monitor-warn.log | tai
 | 결과 | `wc -l`, `tail`로 본 `monitor.log` | 사람이 실행한 줄인지 cron이 실행한 줄인지 |
 
 ```text
-labadmin@agent-server:~$ date '+%F %T'; sudo wc -l /var/log/agent-app/monitor.log
-2026-12-23 19:05:18
-3 /var/log/agent-app/monitor.log
 labadmin@agent-server:~$ sudo cat /var/log/agent-app/monitor.log
 [2026-12-23 19:03:45] PID:742 CPU:8.7% MEM:14.8% DISK_USED:28%
 [2026-12-23 19:04:01] PID:742 CPU:9.2% MEM:7.8% DISK_USED:28%
@@ -320,7 +429,7 @@ sh: 1: cannot create /home/agent-admin/agent-app/bin/monitor.sh: Permission deni
 
 **남는 틈**: `bin`의 상위 디렉터리 `$AGENT_HOME`은 agent-admin 소유입니다. 그래서 agent-admin은 파일은 못 고쳐도 `bin` 디렉터리의 이름을 통째로 바꿀 수 있습니다(실제로 됩니다). 완전히 막으려면 스크립트를 `/opt`처럼 root가 가진 경로에 두어야 합니다. 이 미션은 경로를 `$AGENT_HOME/bin`으로 정했습니다.
 
-## 7. 명령과 방식을 고른 이유
+## 명령과 방식을 고른 이유
 
 ### 프로세스 확인 명령: `pgrep -f`
 
@@ -367,12 +476,9 @@ nc 1: exit 0
 nc 2: exit 0
 nc 3: exit 1
 nc 4: exit 1
-labadmin@agent-server:~$ ss -ltn 'sport = :15034' | cat
-State  Recv-Q Send-Q Local Address:Port  Peer Address:PortProcess
-LISTEN 2      1            0.0.0.0:15034      0.0.0.0:*          
 ```
 
-매분 `nc`로 점검했다면 점검이 장애를 만들었을 것입니다. `netstat`은 `ss`와 같은 정보를 주지만 net-tools 패키지가 따로 필요합니다. `ss`가 든 iproute2는 `setup.sh`가 설치하므로 이 서버에 반드시 있습니다.
+그때 `ss`로 보니 대기 자리 1개(`Send-Q 1`)에 연결 2개가 쌓여(`Recv-Q 2`) 있었습니다. 매분 `nc`로 점검했다면 점검이 장애를 만들었을 것입니다. `netstat`은 `ss`와 같은 정보를 주지만 net-tools 패키지가 따로 필요합니다. `ss`가 든 iproute2는 이 실습 서버에 준비되어 있습니다.
 
 ### 프로세스와 포트를 둘 다 보는 이유
 
@@ -401,23 +507,19 @@ Status: active
 
 `-n`은 비밀번호를 물어야 하는 상황이면 기다리지 말고 바로 실패하라는 뜻입니다. cron에는 비밀번호를 쳐 줄 사람이 없습니다.
 
-누구나 읽을 수 있는 `/etc/ufw/ufw.conf`만 보는 방법이 더 간단하지만, 그 파일은 "켜기로 설정했다"는 기록이지 "지금 켜져 있다"는 상태가 아닙니다. 서버를 다시 켠 직후 둘이 실제로 어긋났습니다.
+누구나 읽을 수 있는 `/etc/ufw/ufw.conf`만 보는 방법이 더 간단하지만, 그 파일은 "켜기로 설정했다"는 기록이지 "지금 켜져 있다"는 상태가 아닙니다. 컨테이너를 다시 켠 직후 둘이 실제로 어긋났습니다.
 
 ```text
 labadmin@agent-server:~$ grep ENABLED /etc/ufw/ufw.conf; sudo ufw status
 ENABLED=yes
 Status: inactive
-...
-[STATUS CHECK]
-Checking firewall ... [WARN]
-[WARNING] firewall inactive
 ```
 
-그래서 커널에 올라간 실제 상태를 먼저 묻고(71행), 권한이 없어 읽지 못했을 때만 설정 파일로 대신합니다(76행). 권한 부족을 "꺼짐"으로 오해해 매분 거짓 경고가 쌓이는 일도 이렇게 막습니다.
+점검 스크립트는 커널에 올라간 실제 상태를 먼저 묻기 때문에(71행) 그때 `[WARNING] firewall inactive`를 냈습니다. 설정 파일은 권한이 없어 상태를 읽지 못했을 때만 대신 봅니다(76행). 권한 부족을 "꺼짐"으로 오해해 매분 거짓 경고가 쌓이는 일도 이렇게 막습니다.
 
 ### 로그 용량 관리 방식: 스크립트 안의 `rotate_log`
 
-로그를 쓰기 직전에 크기를 보고, 한 줄을 더하면 10MB(10,485,760바이트)를 넘을 파일을 `monitor.log.1`로 넘깁니다. 있던 번호는 `.1`은 `.2`로, `.2`는 `.3`으로 하나씩 밀리고, 가장 오래된 `.9`는 덮어써져 사라집니다. 원본까지 세어 항상 10개 이하입니다. 한도까지 채우기를 12번 반복한 결과입니다.
+로그를 쓰기 직전에 크기를 보고, 한 줄을 더하면 10MB(10,485,760바이트)를 넘을 파일을 `monitor.log.1`로 넘깁니다. 있던 번호는 `.1`은 `.2`로, `.2`는 `.3`으로 하나씩 밀리고, 가장 오래된 `.9`는 덮어써져 사라집니다. 원본까지 세어 항상 10개 이하입니다. 로그를 한도까지 채우고 실행하는 일을 12번 반복한 결과입니다.
 
 ```text
 labadmin@agent-server:~$ sudo ls -l $L | grep monitor
@@ -452,18 +554,11 @@ a.log.1:now
 a.log.3:old1
 ```
 
-logrotate는 이 로그 디렉터리를 처음에 거절했습니다. 설정에 `su agent-admin agent-core`를 더하니 돌았습니다.
-
-```text
-labadmin@agent-server:~$ sudo logrotate -f /tmp/lr.conf
-error: skipping "/tmp/lr/monitor.log" because parent directory has insecure permissions (It's world writable or writable by group which is not "root") Set "su" directive in config file to tell logrotate which user/group should be used for rotation.
-labadmin@agent-server:~$ echo $?
-1
-```
+logrotate는 처음에 `parent directory has insecure permissions`라며 이 로그를 건너뛰었고(종료 코드 1), 설정에 `su agent-admin agent-core`를 더하니 돌았습니다([기록](docs/worklog.md#11-로그-용량-관리)).
 
 미션의 결과물이 용량 관리까지 한 파일에 담은 셸 스크립트이고, 이 로그를 쓰는 것도 이 스크립트 하나뿐이라 쓰는 순간에 검사하는 쪽을 골랐습니다. `mv`로 옮겨도 되는 것은 스크립트가 실행될 때마다 파일을 새로 열기 때문입니다. 여러 프로그램의 로그를 함께 관리하거나 압축이 필요하면 logrotate가 맞습니다.
 
-## 8. 숫자를 구하는 방법과 임계값
+## 숫자를 구하는 방법과 임계값
 
 ### 세 사용률의 계산
 
@@ -506,7 +601,7 @@ overlay          264212084 19826680  52307716      28% /
 
 **디스크 80% 초과**는 쓸 수 있는 공간이 1/5보다 적게 남았다는 뜻입니다. 가득 차면 로그와 데이터 쓰기가 실패합니다. CPU와 메모리는 부하가 끝나면 내려가지만 디스크는 누가 지우기 전에는 내려가지 않습니다. 그래서 한 번만 넘어도 조치할 일이고, 80%는 가득 차기 전에 치울 시간을 버는 값입니다.
 
-## 9. 보너스
+## 보너스
 
 ### 보너스 1. 요약 리포트
 
@@ -531,7 +626,7 @@ labadmin@agent-server:~$ echo $?
 
 ### 보너스 2. 시간 기준 보존 정책
 
-`archive.sh`는 하루 한 번 cron이 실행합니다(`10 0 * * *`, 매일 0시 10분). 마지막 기록이 7일을 넘긴 번호 파일을 압축해 `/var/log/agent-app/archive/`로 옮기고, 30일을 넘긴 압축 파일을 지웁니다. 쓰고 있는 `monitor.log`도 첫 줄이 7일보다 오래되면 번호 파일로 넘깁니다. 그러지 않으면 10MB가 차는 약 114일 동안 오래된 줄이 계속 남습니다.
+`archive.sh`는 하루 한 번 cron이 실행합니다(`10 0 * * *`, 매일 0시 10분). 마지막 기록이 7일을 넘긴 번호 파일을 압축해 `/var/log/agent-app/archive/`로 옮기고, 30일을 넘긴 압축 파일을 지웁니다. 쓰고 있는 `monitor.log`도 첫 줄이 7일보다 오래되면 번호 파일로 넘깁니다. 그러지 않으면 10MB가 차는 약 114일 동안 오래된 줄이 계속 남습니다. 판정은 줄이 아니라 파일 단위라서, `monitor.log`의 앞쪽 줄은 압축되기까지 2주 안팎이 걸립니다.
 
 파일의 수정 시각을 6일, 8일, 29일, 31일 전으로 바꿔 시험했습니다. 7일이 지난 두 개만 압축되고 30일이 지난 한 개만 지워졌습니다.
 
@@ -553,7 +648,7 @@ labadmin@agent-server:~$ sudo -u agent-admin "$A"; echo $?
 
 원본은 압축본이 완성된 뒤에만 지웁니다. 압축이 중간에 실패하게 만들어 보니 원본이 그대로 남고 종료 코드 1로 끝났습니다.
 
-## 10. 한계와 설계가 바뀔 때
+## 한계와 설계가 바뀔 때
 
 ### 1분 간격 점검의 한계
 
@@ -564,12 +659,6 @@ labadmin@agent-server:~$ sudo -u agent-admin "$A"; echo $?
 ### 감시하는 쪽이 멈추면
 
 서버를 다시 켜니 cron이 돌지 않아 65초가 지나도 로그가 늘지 않았습니다. 아무 오류도 나오지 않는다는 점이 문제입니다([worklog 17](docs/worklog.md#17-서버를-다시-켠-뒤)).
-
-```text
-labadmin@agent-server:~$ sleep 65; date '+%F %T'; sudo tail -1 /var/log/agent-app/monitor.log
-2026-12-23 19:39:30
-[2026-12-23 19:38:24] PID:38 CPU:5.5% MEM:8.1% DISK_USED:28%
-```
 
 "기록이 없다"를 이상으로 보는 눈이 서버 밖에 있어야 합니다. 예를 들어 다른 서버가 몇 분 동안 새 줄이 없으면 알리게 합니다. 점검이 다시 돌기 시작한 뒤라면 `report.sh`의 `missing`으로 빠진 분을 셀 수 있습니다. 이 컨테이너에는 부팅 때 서비스를 켜 주는 systemd가 없어서 생긴 일이고, 보통의 Ubuntu 서버에서는 cron이 부팅 때 함께 켜집니다.
 
