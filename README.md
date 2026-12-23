@@ -181,6 +181,16 @@ labadmin@agent-server:~$ sudo grep CPU /var/log/agent-app/monitor-warn.log | tai
 
 함수는 `return 0`(정상)과 `return 1`(비정상)로 판정만 돌려주고, 무엇을 할지는 부르는 쪽이 정합니다. 그래서 "실패로 끝낼지, 경고만 할지"를 바꾸려면 함수가 아니라 139~181행만 고치면 됩니다.
 
+### 파일과 함수를 이렇게 나눈 이유
+
+| 나눈 것 | 이유 | 합치면 생기는 문제 |
+|---|---|---|
+| `monitor.sh` 안의 함수 | 점검하는 법(함수)과 판정 뒤의 처리(분기)를 따로 고침 | 명령과 `exit`가 섞여, 방화벽 확인 방법만 바꾸려 해도 종료 규칙까지 건드리게 됨 |
+| `monitor.sh`와 `report.sh` | 하나는 매분 기록하고, 하나는 사람이 필요할 때 읽기만 함 | 리포트 코드의 오류가 점검을 멈출 수 있고, 매분 출력에 요약이 섞임 |
+| `monitor.sh`와 `archive.sh` | 매분 할 일과 하루 한 번 할 일이 다름. crontab 줄도 따로 | 점검이 1로 끝나는 장애 중에는 뒤에 둔 정리 작업이 실행되지 않고, 압축 실패가 점검 실패로 보임 |
+
+미션은 점검부터 용량 관리까지를 `monitor.sh` 한 파일에 담으라고 정했으므로 더 쪼개지 않았습니다. 보너스 두 개만 별도 파일입니다. 대신 번호를 미는 규칙이 `monitor.sh`와 `archive.sh` 두 곳에 있어, 파일 수(`LOG_KEEP`)를 바꾸면 둘 다 고쳐야 합니다.
+
 ## 6. 과제 목표 설명
 
 ### 목표 1. 상태를 수집하고 로그로 남기는 흐름
@@ -425,8 +435,22 @@ labadmin@agent-server:~$ sudo ls $L | grep -cE '^monitor\.log(\.[0-9]+)?$'
 |---|---|---|
 | 검사 시점 | 한 줄 쓰기 직전, 매분 | 기본은 하루 한 번 (`25 6 * * *`) |
 | 10MB 상한 | 넘지 않음 | 다음 검사까지 넘을 수 있음 |
-| 필요한 권한 | agent-admin으로 충분 | 설정 파일이 root 소유여야 하고, 그룹이 쓸 수 있는 로그 디렉터리라 `su` 지정이 필요 |
+| 필요한 권한 | agent-admin으로 충분 | 시스템 logrotate에 맡기면 `/etc/logrotate.d`에 root 소유 설정이 필요하고, 그룹이 쓸 수 있는 로그 디렉터리라 `su` 지정이 필요 |
 | 기능 | 번호 밀기만 | 압축, 날짜 이름, 순환 뒤 명령 실행 |
+
+**번호는 큰 것부터 밀어야 합니다.** `.2`를 `.3`으로 먼저 옮긴 뒤 `.1`을 `.2`로 옮깁니다. 순서를 뒤집으면 아직 옮기지 않은 파일을 덮어써 기록이 사라집니다. 작은 파일 세 개로 두 순서를 비교하면 뒤집은 쪽에서 `old2`가 없어집니다.
+
+```text
+labadmin@agent-server:~$ cd "$(mktemp -d)"; echo now > a.log; echo old1 > a.log.1; echo old2 > a.log.2
+labadmin@agent-server:~$ for n in 3 2; do mv a.log.$((n-1)) a.log.$n; done; mv a.log a.log.1; grep . a.log*
+a.log.1:now
+a.log.2:old1
+a.log.3:old2
+labadmin@agent-server:~$ cd "$(mktemp -d)"; echo now > a.log; echo old1 > a.log.1; echo old2 > a.log.2
+labadmin@agent-server:~$ for n in 2 3; do mv a.log.$((n-1)) a.log.$n; done; mv a.log a.log.1; grep . a.log*
+a.log.1:now
+a.log.3:old1
+```
 
 logrotate는 이 로그 디렉터리를 처음에 거절했습니다. 설정에 `su agent-admin agent-core`를 더하니 돌았습니다.
 
@@ -549,6 +573,36 @@ labadmin@agent-server:~$ sleep 65; date '+%F %T'; sudo tail -1 /var/log/agent-ap
 
 "기록이 없다"를 이상으로 보는 눈이 서버 밖에 있어야 합니다. 예를 들어 다른 서버가 몇 분 동안 새 줄이 없으면 알리게 합니다. 점검이 다시 돌기 시작한 뒤라면 `report.sh`의 `missing`으로 빠진 분을 셀 수 있습니다. 이 컨테이너에는 부팅 때 서비스를 켜 주는 systemd가 없어서 생긴 일이고, 보통의 Ubuntu 서버에서는 cron이 부팅 때 함께 켜집니다.
 
+### 새 로그 줄이 없을 때 원인 구분
+
+`monitor.log`가 늘지 않는다는 증상은 같아도 남는 흔적이 다릅니다. 위에서부터 확인합니다.
+
+| 확인한 것 | 원인 | 다음에 볼 곳 |
+|---|---|---|
+| syslog에 그 분의 `CMD` 줄이 없음 | cron이 안 돌거나 등록이 없음 | `service cron status`, `crontab -l` |
+| `CMD` 줄이 있고 경고 파일에 그 시각의 `[ERROR]`가 있음 | 서비스가 멈춤 (점검은 정상 동작) | `[ERROR]` 문구로 프로세스인지 포트인지 구분 |
+| `CMD` 줄이 있는데 `[ERROR]`가 없음 | 스크립트가 시작하지 못했거나 파일에 쓰지 못함 | `cron-error.log`, 파일 권한, `df` |
+
+`cron-error.log`는 `2>`로 매분 새로 쓰므로 **마지막 실행의 오류만** 남습니다. 지난 오류까지 보려면 `2>>`로 바꾸고 이 파일도 크기를 관리해야 합니다.
+
+### 디스크가 가득 차거나 로그를 못 쓰면
+
+로그 파일을 항상 "공간 없음"을 돌려주는 `/dev/full`로 바꿔 시험했습니다. `monitor.log`를 못 쓰면 종료 코드 1입니다.
+
+```text
+/home/agent-admin/agent-app/bin/monitor.sh: line 188: printf: write error: No space left on device
+[ERROR] cannot write /var/log/agent-app/monitor.log
+```
+
+**경고 파일만** 못 쓰면 다릅니다. 방화벽을 끈 상태에서 `record`(130행)의 쓰기가 실패했지만 점검은 계속됐고 종료 코드는 0이었습니다. 이때 경고는 파일에 남지 않고 stderr에만 흔적이 있습니다.
+
+```text
+/home/agent-admin/agent-app/bin/monitor.sh: line 130: printf: write error: No space left on device
+exit 0
+```
+
+경고를 못 남겨도 측정값 한 줄은 남기려고 멈추지 않는 구조입니다. 경고 유실까지 실패로 보려면 `record`에서 실패를 변수에 적어 두고 마지막에 `exit 1`로 끝내야 합니다. 디스크가 가득 차면 `cron-error.log`도 비어 있을 수 있으므로, 이 상황은 서버 밖에서 "새 줄이 없음"을 감시해야 확실히 압니다.
+
 ### 서버가 여러 대가 되면
 
 | 문제 | 바꿀 것 |
@@ -567,4 +621,4 @@ labadmin@agent-server:~$ sleep 65; date '+%F %T'; sudo tail -1 /var/log/agent-ap
 | 방화벽 꺼짐도 실패로 봐야 함 (예: 외부 공개 서버) | 156행 뒤에 `exit 1`. `check_firewall`은 그대로 |
 | 경고를 메신저로 받고 싶음 | `record`(125~131행) 한 곳에 보내는 명령을 더함 |
 | 로그 형식이 바뀜 | 188행과 `report.sh`의 정규식을 함께. 한쪽만 바꾸면 리포트의 `skipped lines`가 늘어남 |
-| 점검이 1분보다 오래 걸림 | 앞 실행이 안 끝났는데 다음이 시작됨. `flock`으로 한 번에 하나만 돌게 함 |
+| 점검이 1분보다 오래 걸리거나 손 실행이 cron과 겹침 | 지금은 잠금이 없음. 10MB 경계에서 둘이 동시에 번호를 밀면 오래된 파일 하나를 더 일찍 잃을 수 있음. 스크립트 앞에서 `flock`으로 한 번에 하나만 돌게 함 |
