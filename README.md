@@ -45,7 +45,7 @@ exit
 - 셋째 줄: 같은 `[ERROR]` 문구가 시각(컨테이너의 UTC)과 함께 경고 파일에 남아 있습니다.
 - 넷째, 다섯째 줄: 수행 내역서의 로그 줄로 연습용 로그를 만들고 리포트를 돌립니다. `CPU       12.2     30.3      2.5` 줄이 있는 표가 나오고, [보너스 1](#보너스-1-요약-리포트)의 기록과 같은 값입니다.
 
-2026-12-24(한국 시각)에 저장소를 새로 복제해 확인했습니다(Docker 29.10.1, `ubuntu:22.04`의 Ubuntu 22.04.5 LTS, bash 5.1.16). ARM 컴퓨터에서는 프로그램 이름이 `agent-app-linux-arm64`로 나옵니다. Windows의 Git은 줄바꿈을 바꿔 받아 스크립트가 문법 오류를 낼 수 있으므로 `git clone -c core.autocrlf=false`로 받습니다.
+2026-12-24(한국 시각)에 저장소를 새로 복제해 확인했습니다(Docker 29.10.1, `ubuntu:22.04`의 Ubuntu 22.04.5 LTS, bash 5.1.16). ARM 컴퓨터에서는 프로그램 이름이 `agent-app-linux-arm64`로 나옵니다. Windows의 Git은 줄바꿈을 바꿔 받아 스크립트가 문법 오류를 낼 수 있으므로 `git clone -c core.autocrlf=false https://github.com/Pikachu141695/Mission4-3`로 받습니다.
 
 ## 요구사항 달성표
 
@@ -78,7 +78,7 @@ exit
 | CPU 20%, 메모리 10%, 디스크 80% 초과 시 콘솔과 경고 파일에 경고 | O | `MEM threshold exceeded (18.4% > 10%)`, `DISK threshold exceeded (86% > 80%)` | [코드](bin/monitor.sh#L170-L181), [기록](docs/worklog.md#7-메모리와-디스크-임계값) |
 | CPU 부하를 만들어 임계값 초과 경고를 재현하고 콘솔 줄 남기기 | O | `[WARNING] CPU threshold exceeded (99.8% > 20%)` | [기록](#cpu-부하) |
 | 세 임계값이 각각 무엇을 뜻하는지 설명 | O | 코어 4개 중 0.8개, 16GB 중 1.6GB, 남은 공간 5분의 1 | [설명](#임계값-세-개가-뜻하는-것) |
-| `monitor.log`에 지정 형식(시각, PID, CPU, MEM, DISK_USED)으로 누적 | O | `[2026-12-23 19:16:22] PID:2434 CPU:5.8% MEM:8.6% DISK_USED:28%` | [기록](docs/worklog.md#8-로그-포맷과-누적), [코드](bin/monitor.sh#L187-L193) |
+| `monitor.log`에 지정 형식(시각, PID, CPU, MEM, DISK_USED)으로 누적 | O | `[2026-12-23 19:16:22] PID:2434 CPU:5.8% MEM:8.6% DISK_USED:28%` | [기록](docs/worklog.md#2-정상-상태), [누적](docs/worklog.md#8-로그-포맷과-누적), [코드](bin/monitor.sh#L187-L193) |
 | 일반 로그에는 형식 줄만, 모든 경고는 `monitor-warn.log`, 실패 실행은 기록 없음 | O | 형식이 다른 줄 0개, 실패 앞뒤 모두 `23 /var/log/agent-app/monitor.log` | [기록](docs/worklog.md#8-로그-포맷과-누적), [실패](docs/worklog.md#3-애플리케이션-종료-상태) |
 | agent-admin의 cron에 매분 실행 등록 | O | `* * * * * /home/agent-admin/agent-app/bin/monitor.sh` | [기록](docs/worklog.md#9-cron-등록과-자동-실행) |
 | 1~2분 안에 로그 증가와 cron 실행 기록 확인, 수동 실행과 구분 | O | 90초 뒤 1줄에서 3줄, syslog에 없는 줄이 수동 실행 | [설명](#목표-3-스케줄-실행으로-주기화하는-방법과-확인-방법), [기록](docs/worklog.md#9-cron-등록과-자동-실행) |
@@ -131,7 +131,7 @@ cron은 로그인 셸이 아니어서 `AGENT_HOME` 같은 환경 변수가 없�
 
 ### 포트에 직접 접속해 보면 더 확실하지 않나요?
 
-이 프로그램은 접속 대기 자리가 하나뿐이고 들어온 연결을 꺼내 가지 않아, `nc`(직접 접속하는 명령) 시험이 셋째부터 실패했습니다. 그래서 커널의 목록만 읽는 `ss`를 씁니다. 대신 리슨 중에 멈춰 선 프로그램은 정상으로 나오므로, 응답까지 확인하려면 상태 확인용 요청이 필요합니다. ([시험](#포트-확인-명령-ss))
+이 프로그램은 접속 대기 자리가 하나뿐이고 들어온 연결을 꺼내 가지 않아, `nc`(직접 접속하는 명령) 시험이 셋째부터 실패했습니다. 그래서 커널의 목록만 읽는 `ss`를 씁니다. 대신 리슨 중에 멈춰 선 프로그램은 정상으로 나오므로, 응답까지 확인하려면 상태 확인용 요청이 필요합니다. 이 프로그램은 연결을 꺼내 가지 않으므로 그 방법은 요청에 답하는 서비스에서만 쓸 수 있습니다. ([시험](#포트-확인-명령-ss))
 
 ### 로그가 계속 커지면 어떻게 되나요? 왜 크기 기준 10개인가요?
 
@@ -139,7 +139,7 @@ cron은 로그인 셸이 아니어서 `AGENT_HOME` 같은 환경 변수가 없�
 
 ### 두 실행이 겹치면 어떻게 되나요?
 
-지금은 겹침을 막는 잠금이 없습니다. 로그는 `>>`로 파일 끝에 덧붙여 서로의 줄을 덮어쓰지 않지만, 10MB 경계에서 둘이 동시에 번호를 밀면 오래된 파일 하나를 더 일찍 잃을 수 있습니다. 막으려면 `flock`(파일에 잠금을 걸어 한 번에 하나만 실행하는 명령)을 씁니다. ([고칠 곳](#이렇게-바뀌면-어디를-고치나))
+지금은 겹침을 막는 잠금이 없습니다. 로그는 `>>`로 파일 끝에 덧붙여 서로의 줄을 덮어쓰지 않지만, 10MB 경계에서 둘이 동시에 번호를 밀면 번호 파일이 덮어써져 사라질 수 있습니다. 막으려면 `flock`(파일에 잠금을 걸어 한 번에 하나만 실행하는 명령)을 씁니다. ([고칠 곳](#이렇게-바뀌면-어디를-고치나))
 
 ### 실제 관제 서비스와는 무엇이 다른가요?
 
@@ -161,18 +161,18 @@ cron은 로그인 셸이 아니어서 `AGENT_HOME` 같은 환경 변수가 없�
 # 1) 서버 준비. 미션이 준 setup.sh와 실행 파일이 있는 폴더에서 실행합니다.
 sudo bash setup.sh
 
-# 2) 배치. 저장소 폴더에서 실행합니다. 새 셸을 열면 AGENT_HOME 값이 읽힙니다.
-sudo install -d -o agent-dev -g agent-core -m 751 "$AGENT_HOME/bin"
-sudo install -o agent-dev -g agent-core -m 750 bin/monitor.sh "$AGENT_HOME/bin/monitor.sh"
+# 2) 배치. 저장소 폴더에서 실행합니다. $AGENT_HOME이 비어 있는 셸에서는 /bin이 바뀔 수 있어 전체 경로를 적었습니다.
+sudo install -d -o agent-dev -g agent-core -m 751 /home/agent-admin/agent-app/bin
+sudo install -o agent-dev -g agent-core -m 750 bin/monitor.sh /home/agent-admin/agent-app/bin/monitor.sh
 
 # 3) 손으로 한 번 실행하고 종료 코드를 봅니다.
-sudo -u agent-admin "$AGENT_HOME/bin/monitor.sh"
+sudo -u agent-admin /home/agent-admin/agent-app/bin/monitor.sh
 echo $?
 
 # 4) 매분 자동 실행을 등록합니다. 이 명령은 agent-admin의 기존 crontab을 덮어씁니다.
 echo '* * * * * /home/agent-admin/agent-app/bin/monitor.sh > /dev/null 2> /var/log/agent-app/cron-error.log' | sudo -u agent-admin crontab -
 
-# 5) 1~2분 뒤 등록, 실행 기록, 결과를 차례로 확인합니다.
+# 5) 1~2분 뒤 등록, 실행 기록, 결과를 차례로 확인합니다. /var/log/syslog가 없으면 rsyslog를 설치하고 켠 뒤 봅니다.
 sudo -u agent-admin crontab -l
 sudo grep CRON /var/log/syslog | tail -3
 sudo tail -3 /var/log/agent-app/monitor.log
@@ -181,10 +181,12 @@ sudo tail -3 /var/log/agent-app/monitor.log
 보너스 스크립트도 같은 방법으로 `$AGENT_HOME/bin`에 두고 agent-admin으로 실행합니다.
 
 ```bash
-sudo install -o agent-dev -g agent-core -m 750 bin/report.sh bin/archive.sh "$AGENT_HOME/bin/"
-sudo -u agent-admin "$AGENT_HOME/bin/report.sh"                                        # 전체 요약
-sudo -u agent-admin "$AGENT_HOME/bin/report.sh" "2026-12-23 19:00" "2026-12-23 20:00"  # 구간 요약
-sudo -u agent-admin "$AGENT_HOME/bin/archive.sh"                                       # 오래된 로그 정리
+sudo install -o agent-dev -g agent-core -m 750 bin/report.sh bin/archive.sh /home/agent-admin/agent-app/bin/
+sudo -u agent-admin /home/agent-admin/agent-app/bin/report.sh                                              # 전체 요약
+sudo -u agent-admin /home/agent-admin/agent-app/bin/report.sh "$(date +%F) 00:00" "$(date +%F) 23:59"      # 구간 요약 (오늘)
+sudo -u agent-admin /home/agent-admin/agent-app/bin/archive.sh                                             # 오래된 로그 정리
+# 매일 0시 10분 정리를 등록합니다. 두 번 실행하면 같은 줄이 두 번 들어갑니다.
+(sudo -u agent-admin crontab -l; echo '10 0 * * * /home/agent-admin/agent-app/bin/archive.sh >> /var/log/agent-app/archive-cron.log 2>&1') | sudo -u agent-admin crontab -
 ```
 
 ## 상태마다 달라지는 결과
@@ -194,7 +196,7 @@ sudo -u agent-admin "$AGENT_HOME/bin/archive.sh"                                
 | 정상 | 그대로 | 모두 `[OK]` | 0 | 한 줄 추가 | 그대로 |
 | 애플리케이션 종료 | `pkill` | `Checking process ... [FAIL]` | 1 | 그대로 | `[ERROR]` 한 줄 |
 | [포트만 닫힘](#프로세스와-포트를-둘-다-보는-이유) | 포트를 열기 전에 멈춰 세움 | `Checking port 15034 ... [FAIL]` | 1 | 그대로 | `[ERROR]` 한 줄 |
-| 방화벽 꺼짐 | `ufw disable` | `Checking firewall ... [WARN]` | 0 | 한 줄 추가 | `[WARNING]` 한 줄 |
+| 방화벽 꺼짐 | `ufw disable` | `Checking firewall ... [WARN]` | 0 | 한 줄 추가 | `[WARNING]` 한 줄 (임계값도 넘으면 더 붙음) |
 | CPU 부하 | `yes` 4개 | `CPU threshold exceeded` | 0 | 한 줄 추가 | `[WARNING]` 한 줄 |
 
 ### 정상
@@ -305,7 +307,7 @@ labadmin@agent-server:~$ sudo grep CPU /var/log/agent-app/monitor-warn.log | tai
 | `monitor.sh`와 `report.sh` | 하나는 매분 기록하고, 하나는 사람이 필요할 때 읽기만 함 | 리포트 코드의 오류가 점검을 멈출 수 있고, 매분 출력에 요약이 섞임 |
 | `monitor.sh`와 `archive.sh` | 매분 할 일과 하루 한 번 할 일이 다름. crontab 줄도 따로 | 점검이 1로 끝나는 장애 중에는 뒤에 둔 정리 작업이 실행되지 않고, 압축 실패가 점검 실패로 보임 |
 
-미션은 점검부터 용량 관리까지를 `monitor.sh` 한 파일에 담으라고 정했으므로 더 쪼개지 않았습니다. 보너스 두 개만 별도 파일입니다. 대신 번호를 미는 규칙이 `monitor.sh`와 `archive.sh` 두 곳에 있어, 파일 수(`LOG_KEEP`)를 바꾸면 둘 다 고쳐야 합니다.
+미션은 점검부터 용량 관리까지를 `monitor.sh` 한 파일에 담으라고 정했으므로 더 쪼개지 않았습니다. 보너스 두 개만 별도 파일입니다. 대신 번호를 미는 규칙이 `monitor.sh`와 `archive.sh` 두 곳에 있어, 파일 수(`LOG_KEEP`)를 바꾸면 둘 다 고쳐야 합니다. 10개보다 늘리면 `report.sh`와 `archive.sh`에서 번호 파일을 찾는 `[1-9]`도 고쳐야 합니다.
 
 ## 과제 목표 자세히
 
@@ -374,7 +376,7 @@ syslog에 있는 `19:04:01`, `19:05:01`이 cron이 만든 줄입니다. syslog�
 
 | 항목 | agent-admin 로그인 셸 | cron | 스크립트의 대비 |
 |---|---|---|---|
-| `AGENT_HOME` 등 4종 | 있음 | 없음 | 22행에서 직접 정함 |
+| `AGENT_HOME` 등 4종 | 있음 | 없음 | `AGENT_HOME`은 22행, 포트는 25행에서 직접 정함. 나머지 둘은 점검에 쓰지 않음 |
 | 셸 | `/bin/bash` | `/bin/sh` | 첫 줄 `#!/bin/bash`로 bash를 지정 |
 | `PATH` | `/usr/sbin` 있음 | 이 서버는 있음. Ubuntu 22.04의 cron이 `-P`(물려받기) 옵션으로 뜨기 때문. `-P`가 없는 cron은 `/usr/bin:/bin`뿐 | 15행에서 직접 정함 |
 | 출력 언어 | 지정 없음. 한국어로 정해 둔 서버도 있음 | 지정 없음 | 17행에서 `LC_ALL=C`(영어)로 고정 |
@@ -408,7 +410,7 @@ labadmin@agent-server:~$ cat /tmp/cron-relative.txt
 
 ### 목표 5. 소유자와 실행 계정이 다를 때의 권한 조건
 
-스크립트는 agent-dev가 소유하고 agent-admin이 실행합니다. 고치는 사람과 돌리는 계정을 나누면, 매분 자동으로 도는 계정이 실수하거나 침입당해도 스크립트 내용은 바뀌지 않습니다. agent-admin으로 고쳐 보면 막힙니다.
+스크립트는 agent-dev가 소유하고 agent-admin이 실행합니다. 고치는 사람과 돌리는 계정을 나누면, 매분 자동으로 도는 계정은 스크립트 파일의 내용을 직접 고치지 못합니다. agent-admin으로 고쳐 보면 막힙니다.
 
 ```text
 labadmin@agent-server:~$ sudo -u agent-admin sh -c 'echo "# test" >> /home/agent-admin/agent-app/bin/monitor.sh'
@@ -492,7 +494,7 @@ labadmin@agent-server:~$ echo $?
 1
 ```
 
-포트만 봐도 부족합니다. 로그에 적을 PID를 알 수 없고, 다른 프로그램이 같은 포트를 차지해도 정상으로 보입니다. 둘을 나눠 두면 조치도 갈립니다. 프로세스가 없으면 다시 띄우고, 포트만 닫혔으면 설정이나 포트 충돌을 봅니다. 프로세스를 먼저 보는 것은, 프로세스가 없으면 이 프로그램이 포트를 열고 있을 수도 없기 때문입니다.
+포트만 봐도 부족합니다. 다른 프로그램이 같은 포트를 차지해도 정상으로 보입니다. 둘을 나눠 두면 조치도 갈립니다. 프로세스가 없으면 앱 로그를 보고 다시 띄웁니다. 다른 프로그램이 포트를 먼저 쓰고 있으면 이 프로그램은 시작하다 끝나므로 이때도 프로세스가 없다고 나옵니다. 포트만 닫혔으면 아직 뜨는 중인지, 도중에 멈췄는지를 봅니다. 프로세스를 먼저 보는 것은, 프로세스가 없으면 이 프로그램이 포트를 열고 있을 수도 없기 때문입니다.
 
 ### 방화벽 확인 방법: `sudo -n ufw status`
 
@@ -535,7 +537,7 @@ labadmin@agent-server:~$ sudo ls $L | grep -cE '^monitor\.log(\.[0-9]+)?$'
 
 | 비교 | `rotate_log` (채택) | logrotate |
 |---|---|---|
-| 검사 시점 | 한 줄 쓰기 직전, 매분 | 기본은 하루 한 번 (`25 6 * * *`) |
+| 검사 시점 | 한 줄 쓰기 직전, 매분 | 기본은 하루 한 번 (이 컨테이너는 `25 6 * * *`, systemd가 있는 서버는 타이머) |
 | 10MB 상한 | 넘지 않음 | 다음 검사까지 넘을 수 있음 |
 | 필요한 권한 | agent-admin으로 충분 | 시스템 logrotate에 맡기면 `/etc/logrotate.d`에 root 소유 설정이 필요하고, 그룹이 쓸 수 있는 로그 디렉터리라 `su` 지정이 필요 |
 | 기능 | 번호 밀기만 | 압축, 날짜 이름, 순환 뒤 명령 실행 |
@@ -652,9 +654,9 @@ labadmin@agent-server:~$ sudo -u agent-admin "$A"; echo $?
 
 ### 1분 간격 점검의 한계
 
-- **최대 약 1분은 모릅니다.** `19:12:02`에 죽었다면 `19:13:01`에야 압니다. 죽었다가 1분 안에 살아나면 `[ERROR]`가 남지 않습니다. 다만 로그의 PID가 바뀐 것으로 재시작을 알아낼 수 있습니다.
+- **최대 약 1분은 모릅니다.** `19:12:02`에 죽었다면 `19:13:01`에야 압니다. 죽었다가 다음 점검 전에 살아나면 `[ERROR]`가 남지 않습니다. 다만 로그의 PID가 바뀐 것으로 재시작을 알아낼 수 있습니다.
 - **CPU는 60초 중 1초만 잽니다.** 그 사이에 튄 부하는 보이지 않습니다. 간격을 줄이려면 cron(최소 1분)이 아니라 상주 프로그램이나 systemd 타이머가 필요하고, 그만큼 로그와 점검 비용이 늘어납니다.
-- **"리슨 중"은 "대답함"이 아닙니다.** 프로그램을 멈춰 세워도(`STAT`의 `T`) 포트는 커널이 들고 있어 정상으로 나왔습니다([worklog 4](docs/worklog.md#4-포트만-닫힌-상태)). 이것까지 잡으려면 프로그램에 상태 확인용 요청을 보내고 정해진 시간 안에 답이 오는지 봐야 합니다.
+- **"리슨 중"은 "대답함"이 아닙니다.** 프로그램을 멈춰 세워도(`STAT`의 `T`) 포트는 커널이 들고 있어 정상으로 나왔습니다([worklog 4](docs/worklog.md#4-포트만-닫힌-상태)). 이것까지 잡으려면 상태 확인용 요청을 보내고 정해진 시간 안에 답이 오는지 봐야 합니다. 이 프로그램은 연결을 꺼내 가지 않아 그 방법을 쓸 수 없습니다.
 
 ### 감시하는 쪽이 멈추면
 
@@ -710,4 +712,4 @@ exit 0
 | 방화벽 꺼짐도 실패로 봐야 함 (예: 외부 공개 서버) | 156행 뒤에 `exit 1`. `check_firewall`은 그대로 |
 | 경고를 메신저로 받고 싶음 | `record`(125~131행) 한 곳에 보내는 명령을 더함 |
 | 로그 형식이 바뀜 | 188행과 `report.sh`의 정규식을 함께. 한쪽만 바꾸면 리포트의 `skipped lines`가 늘어남 |
-| 점검이 1분보다 오래 걸리거나 손 실행이 cron과 겹침 | 지금은 잠금이 없음. 10MB 경계에서 둘이 동시에 번호를 밀면 오래된 파일 하나를 더 일찍 잃을 수 있음. 스크립트 앞에서 `flock`으로 한 번에 하나만 돌게 함 |
+| 점검이 1분보다 오래 걸리거나 손 실행이 cron과 겹침 | 지금은 잠금이 없음. 10MB 경계에서 둘이 동시에 번호를 밀면 번호 파일이 덮어써져 사라질 수 있음. 스크립트 앞에서 `flock`으로 한 번에 하나만 돌게 함 |

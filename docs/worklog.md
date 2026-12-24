@@ -723,7 +723,7 @@ labadmin@agent-server:~$ sudo sh -c "rm -f $L/monitor*; cp -a /home/labadmin/kee
 -rw-rw---- 1 agent-admin agent-core  2539 Dec 23 19:21 monitor.log
 ```
 
-많이 쓰는 도구인 logrotate와도 비교했습니다. 같은 권한의 시험 디렉터리에서 강제로 한 번 돌리니, 그룹이 쓸 수 있는 디렉터리라며 로그를 건너뛰었습니다. `su`로 실행 계정을 정해 주자 순환했습니다. 기본 일정은 하루 한 번(`25 6 * * *`)입니다.
+많이 쓰는 도구인 logrotate와도 비교했습니다. 같은 권한의 시험 디렉터리에서 강제로 한 번 돌리니, 그룹이 쓸 수 있는 디렉터리라며 로그를 건너뛰었습니다. `su`로 실행 계정을 정해 주자 순환했습니다. 이 컨테이너의 기본 일정은 하루 한 번(`25 6 * * *`)입니다. systemd가 있는 서버는 타이머가 하루 한 번 돌립니다.
 
 ```text
 labadmin@agent-server:~$ printf '%s\n' '/tmp/lr/monitor.log {' '    size 10M' '    rotate 9' '}' | sudo tee /tmp/lr.conf
@@ -793,7 +793,7 @@ labadmin    3128    3100  0 19:19 pts/0    00:00:00 grep --color=auto agent-app-
 | `ps -ef \| grep 이름` | 프로그램이 꺼졌는데 2건 (`grep` 자신 포함) | 거르는 명령이 목록에 함께 잡힘 |
 | `pgrep -f "^전체 경로"` | 켜짐 2건, 꺼짐 0건 | 채택. 명령줄이 그 경로로 **시작하는** 프로세스만 셈 |
 
-`bin/monitor.sh` 55행이 마지막 방법을 씁니다. 하나 이상 나오면 정상으로 보고, 첫 번째 번호를 로그의 PID로 씁니다.
+`bin/monitor.sh` 55행은 마지막 방법에 `./`로 띄우거나 경로 없이 띄운 경우까지 더해 셉니다. 하나 이상 나오면 정상으로 보고, 첫 번째 번호를 로그의 PID로 씁니다.
 
 ### 포트: `ss`
 
